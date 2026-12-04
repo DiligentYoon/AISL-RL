@@ -14,7 +14,36 @@ class WFGOATTrackEnv(WFGOATStandEnv):
         super().__init__(cfg, render_mode, **kwargs)
         # Joint position bias
         self.joint_pos_bias = torch.zeros((self.num_envs, self._robot.num_joints), dtype=torch.float32, device=self.device)
-        self.biased_joint_pos = torch.zeros((self.num_envs, self._robot.num_joints), dtype=torch.float32, device=self.device)
+
+    def _apply_action(self):   
+        # Current state
+        cmd_joint_pos = self._robot.data.default_joint_pos[:, self.joint_ids] + self.processed_actions[:, self.joint_ids] - self.joint_pos_bias[:, self.joint_ids]
+        cmd_wheel_vel = self.processed_actions[:, self.wheel_ids]
+        
+        # Apply command
+        self._robot.set_joint_position_target(cmd_joint_pos, joint_ids=self.joint_ids)
+        self._robot.set_joint_velocity_target(cmd_wheel_vel, joint_ids=self.wheel_ids)
+
+    def _get_observations(self) -> torch.Tensor:
+        """
+        Get sensor data without curriculum Gaussian noise
+
+        Returns:
+            Observation space
+        """
+        observation = torch.cat((self._robot.data.root_ang_vel_b,                                                                                                     # [E, 3]
+                                 self._robot.data.projected_gravity_b,                                                                                                # [E, 3]
+                                 self.commands.command_b,                                                                                                             # [E, 4]
+                                 self._robot.data.joint_pos[:, self.joint_ids] - self.default_joint_pos[:, self.joint_ids] + self.joint_pos_bias[:, self.joint_ids],  # [E, 4]
+                                 self._robot.data.joint_vel,                                                                                                          # [E, 6]
+                                 self.previous_actions,                                                                                                               # [E, 6]
+                                ), dim=1) 
+
+        if self.cfg.history_length > 0:
+            observation = torch.cat([observation, self.obs_history_buf.buffer.reshape(self.num_envs, -1)], dim=-1)
+
+
+        return observation
 
     def _get_rewards(self) -> torch.Tensor:
         # Orientation Reward (Projected Gravity Alignment)
@@ -23,7 +52,7 @@ class WFGOATTrackEnv(WFGOATStandEnv):
 
         # Height tracking Reward
         height_error = torch.reshape(torch.abs(self.base_height - self.command_inputs_b[:, 3:]), (-1,))
-        r_height = torch.exp(-height_error / 0.1)
+        r_height = torch.exp(-height_error / 0.3)
 
         # Lin vel Tracking Reward
         lin_vel_error = torch.sum(torch.square(self.base_lin_vel[:, :2] - self.command_inputs_b[:, :2]), dim=1)

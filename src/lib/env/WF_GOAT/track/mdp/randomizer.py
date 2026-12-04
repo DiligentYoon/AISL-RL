@@ -49,19 +49,30 @@ def reset_joints_by_scale_and_bias(env: Env,
     # set into the physics simulation
     asset.write_joint_state_to_sim(joint_pos, joint_vel, joint_ids=asset_cfg.joint_ids, env_ids=env_ids)
 
-def reset_joint_offset_bias(env: Env,
-                            env_ids: torch.Tensor,
-                            bias_range: tuple[float, float],
-                            asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")):
+def reset_joint_offset_bias(
+    env: Env,
+    env_ids: torch.Tensor,
+    bias_range: tuple[float, float],
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+):
     asset: Articulation = env.scene[asset_cfg.name]
 
-    # cast env_ids to allow broadcasting
-    if asset_cfg.joint_ids != slice(None):
-        iter_env_ids = env_ids[:, None]
-    else:
-        iter_env_ids = env_ids
-    num_envs = iter_env_ids.shape[0]
+    # Resolve joint indices
+    joint_ids = asset_cfg.joint_ids
 
-    # Assign in env
-    joint_pos_bias = math_utils.sample_uniform(*bias_range, (num_envs, asset.num_joints), env.device)
-    env.joint_pos_bias[iter_env_ids] = joint_pos_bias
+    if joint_ids == slice(None):
+        num_joints = asset.num_joints
+        iter_env_ids = env_ids
+    else:
+        num_joints = len(joint_ids)
+        iter_env_ids = env_ids[:, None]
+
+    # Sample joint position bias
+    joint_pos_bias = math_utils.sample_uniform(
+        *bias_range,
+        (len(env_ids), num_joints),
+        env.device,
+    )
+
+    # Assign bias only to selected environments and joints
+    env.joint_pos_bias[iter_env_ids, joint_ids] = joint_pos_bias

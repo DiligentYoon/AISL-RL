@@ -24,6 +24,26 @@ class WFGOATTrackEnvCfg(WFGOATStandEnvCfg):
         self.commands.ranges.lin_vel_x=(-1.0, 1.0)
         self.commands.ranges.ang_vel_z=(-1.0, 1.0)
 
+        self.events.reset_knee_bias = EventTerm(
+            func=reset_joint_offset_bias,
+            mode="reset",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names="knee_.*"),
+                "bias_range": (-0.02, 0.02),
+            }
+
+        )
+
+        self.events.reset_thigh_bias = EventTerm(
+            func=reset_joint_offset_bias,
+            mode="reset",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names="thigh_.*"),
+                "bias_range": (-0.02, 0.02),
+            }
+
+        )
+
         # only for TorqueDelayedPDActuator class
         # self.is_torque_delayed = False 
         # self.GOAT_cfg.actuators["thigh"].decimation = self.decimation_apply
@@ -43,13 +63,3 @@ class WFGOATTrackPlayEnvCfg(WFGOATTrackEnvCfg, WFGOATStandPlayEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.curriculum = None
-
-        # self.events.reset_joint_bias = EventTerm(
-        #     func=reset_joint_offset_bias,
-        #     mode="reset",
-        #     params={
-        #         "asset_cfg": SceneEntityCfg("robot", joint_names="knee_.*"),
-        #         "bias_range": (-0.05, -0.05),
-        #     }
-
-        # )
