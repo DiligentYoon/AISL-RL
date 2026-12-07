@@ -25,14 +25,13 @@ class SharedBackbone(Model):
         self.head_leg = nn.Sequential(nn.Linear(128, d_arm), 
                                       nn.ELU())
 
-    def forward(self, x, role):
+    def forward(self, x):
         g = self.shared(x)
-        if role == "arm":
-            h_arm = self.head_arm(g)
-            return h_arm
-        else:
-            h_leg = self.head_leg(g)
-            return h_leg
+
+        h_arm = self.head_arm(g)
+        h_leg = self.head_leg(g)
+
+        return h_arm, h_leg
         
 
 class SharedActor(Model):
@@ -116,18 +115,16 @@ class SharedActor(Model):
         # forward propagation
 
         # 1. Encoding
-        z_arm = self.encoder["arm"](standardized_input_arm) 
+        z_arm = self.encoder["arm"](standardized_input_arm)
         z_leg = self.encoder["leg"](standardized_input_leg)
 
-        # 2. Shared info concat
-        x_arm = torch.cat([z_arm, z_leg], dim=-1)
-        x_leg = torch.cat([z_leg, z_arm], dim=-1)
+        # 2. Shared information
+        x_shared = torch.cat([z_arm, z_leg], dim=-1)
 
-        # 3. Shared info encoding
-        h_arm = self.shared_backbone(x_arm, role="arm")
-        h_leg = self.shared_backbone(x_leg, role="leg")
+        # 3. Agent-specific context
+        h_arm, h_leg = self.shared_backbone(x_shared)
 
-        # 4. Final input
+        # 4. Local information + shared context
         x_arm = torch.cat([z_arm, h_arm], dim=-1)
         x_leg = torch.cat([z_leg, h_leg], dim=-1)
 
