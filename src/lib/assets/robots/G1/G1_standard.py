@@ -32,10 +32,10 @@ from isaaclab.actuators import ImplicitActuatorCfg
 _CURRENT_DIR = Path(__file__).resolve().parent
 
 G1_ASSET = {
-    "urdf_path": str(_CURRENT_DIR / "urdf" / "G1.urdf"),
-    "usd_path": str(_CURRENT_DIR / "usd" / "G1.usd"),
+    "urdf_path": str(_CURRENT_DIR / "urdf" / "G1_standard.urdf"),
+    "usd_path": str(_CURRENT_DIR / "usd" / "G1_standard.usd"),
     "usd_dir": str(_CURRENT_DIR / "usd"),
-    "usd_filename": "G1.usd",
+    "usd_filename": "G1_standard.usd",
 }
 
 Path(G1_ASSET["usd_dir"]).mkdir(parents=True, exist_ok=True)
@@ -52,7 +52,7 @@ urdf_cfg = sim_utils.UrdfConverterCfg(
     fix_base=False,
     merge_fixed_joints=True,
     make_instanceable=True,
-    force_usd_conversion=False,
+    force_usd_conversion=True,
     collision_from_visuals=False,
     self_collision=False,
     joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
@@ -114,7 +114,7 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
         ),
 
         articulation_props=sim_utils.ArticulationRootPropertiesCfg(
-            enabled_self_collisions=False,
+            enabled_self_collisions=True,
             fix_root_link=False,
             solver_position_iteration_count=8,
             solver_velocity_iteration_count=4,
@@ -126,7 +126,7 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
     # -------------------------------------------------------------------------
     init_state=ArticulationCfg.InitialStateCfg(
         # Spawn height
-        pos=(0.0, 0.0, 0.79),
+        pos=(0.0, 0.0, 0.78),
 
         joint_pos={
             # -----------------------------------------------------------------
