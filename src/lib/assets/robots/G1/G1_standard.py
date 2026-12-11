@@ -1,43 +1,108 @@
-import os
+from pathlib import Path
+
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg
 from isaaclab.actuators import ImplicitActuatorCfg
 
-# Robot asset paths
-current_dir = os.path.dirname(__file__)
-G1_hand_ASSET = {
-    "urdf_path": os.path.join(current_dir, "urdf/G1_standard.urdf"),
-    "usd_path": os.path.join(current_dir, "usd/G1_standard.usd"),
-    "usd_place": os.path.join(current_dir, "usd/"),
-    "usd_filename": "G1_standard.usd"
+
+# =========================================
+# =============== Joint ===================
+# =========================================
+
+# Legs (12 DoF)
+# left_hip_pitch_joint, left_hip_roll_joint, left_hip_yaw_joint
+# left_knee_joint, left_ankle_pitch_joint, left_ankle_roll_joint
+# right_hip_pitch_joint, right_hip_roll_joint, right_hip_yaw_joint
+# right_knee_joint, right_ankle_pitch_joint, right_ankle_roll_joint
+
+# Waist (1 DoF)
+# waist_yaw_joint
+
+# Arms (10 DoF)
+# left_shoulder_pitch_joint, left_shoulder_roll_joint
+# left_shoulder_yaw_joint, left_elbow_joint, left_wrist_roll_joint
+# right_shoulder_pitch_joint, right_shoulder_roll_joint
+# right_shoulder_yaw_joint, right_elbow_joint, right_wrist_roll_joint
+
+
+# -----------------------------------------------------------------------------
+# Asset paths
+# -----------------------------------------------------------------------------
+
+_CURRENT_DIR = Path(__file__).resolve().parent
+
+G1_ASSET = {
+    "urdf_path": str(_CURRENT_DIR / "urdf" / "G1.urdf"),
+    "usd_path": str(_CURRENT_DIR / "usd" / "G1.usd"),
+    "usd_dir": str(_CURRENT_DIR / "usd"),
+    "usd_filename": "G1.usd",
 }
 
-# URDF to USD conversion
-urdf_cfg: sim_utils.UrdfConverterCfg = sim_utils.UrdfConverterCfg(
-    root_link_name = "pelvis",
-    asset_path = G1_hand_ASSET["urdf_path"],
-    usd_dir = G1_hand_ASSET["usd_place"],
-    usd_file_name = G1_hand_ASSET["usd_filename"],
+Path(G1_ASSET["usd_dir"]).mkdir(parents=True, exist_ok=True)
+
+
+# -----------------------------------------------------------------------------
+# URDF -> USD conversion
+# -----------------------------------------------------------------------------
+
+urdf_cfg = sim_utils.UrdfConverterCfg(
+    asset_path=G1_ASSET["urdf_path"],
+    usd_dir=G1_ASSET["usd_dir"],
+    usd_file_name=G1_ASSET["usd_filename"],
     fix_base=False,
+    merge_fixed_joints=True,
+    make_instanceable=True,
+    force_usd_conversion=False,
+    collision_from_visuals=False,
+    self_collision=False,
     joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
         drive_type="force",
-        gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(stiffness=0.0, damping=0.0)
+        target_type="position",
+        gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(
+            stiffness=0.0,
+            damping=0.0,
+        ),
     ),
 )
-urdf_converter = sim_utils.UrdfConverter(cfg = urdf_cfg)
 
-# URDF conversion check
-if urdf_converter.usd_path == G1_hand_ASSET["usd_path"]:
-    print("urdf conversion success!")
+urdf_converter = sim_utils.UrdfConverter(cfg=urdf_cfg)
+
+
+# -----------------------------------------------------------------------------
+# Conversion check
+# -----------------------------------------------------------------------------
+
+converted_usd_path = Path(urdf_converter.usd_path).resolve()
+expected_usd_path = Path(G1_ASSET["usd_path"]).resolve()
+
+if not converted_usd_path.is_file():
+    raise RuntimeError(
+        f"G1 URDF -> USD conversion failed.\n"
+        f"Expected USD file: {converted_usd_path}"
+    )
+
+if converted_usd_path == expected_usd_path:
+    print(f"[G1] URDF conversion success: {converted_usd_path}")
 else:
-    print("urdf conversion failed!")
+    print(
+        "[G1] URDF conversion succeeded, but output path differs.\n"
+        f"  converted: {converted_usd_path}\n"
+        f"  expected : {expected_usd_path}"
+    )
 
 
-G1CFG: ArticulationCfg = ArticulationCfg(
+# -----------------------------------------------------------------------------
+# G1 Articulation Configuration
+# -----------------------------------------------------------------------------
+
+G1_CFG: ArticulationCfg = ArticulationCfg(
     prim_path="{ENV_REGEX_NS}/Robot",
+
     spawn=sim_utils.UsdFileCfg(
-        usd_path=urdf_converter.usd_path,
+        usd_path=str(converted_usd_path),
+
         activate_contact_sensors=True,
+
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             disable_gravity=False,
             retain_accelerations=False,
@@ -47,30 +112,61 @@ G1CFG: ArticulationCfg = ArticulationCfg(
             max_angular_velocity=1000.0,
             max_depenetration_velocity=1.0,
         ),
+
         articulation_props=sim_utils.ArticulationRootPropertiesCfg(
-            enabled_self_collisions=True,
+            enabled_self_collisions=False,
             fix_root_link=False,
-            solver_position_iteration_count=8, 
-            solver_velocity_iteration_count=4
+            solver_position_iteration_count=8,
+            solver_velocity_iteration_count=4,
         ),
     ),
+
+    # -------------------------------------------------------------------------
+    # Initial state
+    # -------------------------------------------------------------------------
     init_state=ArticulationCfg.InitialStateCfg(
-        pos=(0.0, 0.0, 0.75),    # knee = 0.8 rad
+        # Spawn height
+        pos=(0.0, 0.0, 0.79),
+
         joint_pos={
-            ".*_hip_pitch_joint": -0.4,
-            ".*_knee_joint": 0.8,
-            ".*_ankle_pitch_joint": -0.4,
-            
-            ".*_elbow_joint": 0.87,
-            "left_shoulder_roll_joint": 0.2775,
-            "left_shoulder_pitch_joint": 0.35,
-            "right_shoulder_roll_joint": -0.2775,
-            "right_shoulder_pitch_joint": 0.35,
+            # -----------------------------------------------------------------
+            # Legs
+            # -----------------------------------------------------------------
+            ".*_hip_yaw_joint": 0.0,
+            ".*_hip_roll_joint": 0.0,
+            ".*_hip_pitch_joint": -0.1745,
+            ".*_knee_joint": 0.4363,
+            ".*_ankle_pitch_joint": -0.2618,
+            ".*_ankle_roll_joint": 0.0,
+
+            # -----------------------------------------------------------------
+            # Waist
+            # -----------------------------------------------------------------
+            "waist_yaw_joint": 0.0,
+
+            # -----------------------------------------------------------------
+            # Arms
+            # -----------------------------------------------------------------
+            "left_shoulder_pitch_joint": 0.0,
+            "right_shoulder_pitch_joint": 0.0,
+            "left_shoulder_roll_joint": 0.2182,
+            "right_shoulder_roll_joint": -0.2182,
+            ".*_shoulder_yaw_joint": 0.0,
+            ".*_elbow_joint": 1.5010,
+            ".*_wrist_roll_joint": 0.0,
         },
-        joint_vel={".*": 0.0},
+
+        joint_vel={
+            ".*": 0.0,
+        },
     ),
+
     soft_joint_pos_limit_factor=0.9,
+
     actuators={
+        # ---------------------------------------------------------------------
+        # Legs: hip + knee (8 DoF)
+        # ---------------------------------------------------------------------
         "legs": ImplicitActuatorCfg(
             joint_names_expr=[
                 ".*_hip_yaw_joint",
@@ -78,70 +174,108 @@ G1CFG: ArticulationCfg = ArticulationCfg(
                 ".*_hip_pitch_joint",
                 ".*_knee_joint",
             ],
-            effort_limit_sim=300,
-            stiffness={
-                ".*_hip_yaw_joint": 150.0,
-                ".*_hip_roll_joint": 150.0,
-                ".*_hip_pitch_joint": 200.0,
-                ".*_knee_joint": 200.0,
+
+            effort_limit_sim={
+                ".*_hip_yaw_joint": 88.0,
+                ".*_hip_roll_joint": 139.0,
+                ".*_hip_pitch_joint": 139.0,
+                ".*_knee_joint": 139.0,
             },
+
+            velocity_limit_sim={
+                ".*_hip_yaw_joint": 32.0,
+                ".*_hip_roll_joint": 20.0,
+                ".*_hip_pitch_joint": 20.0,
+                ".*_knee_joint": 20.0,
+            },
+
+            stiffness={
+                ".*_hip_yaw_joint": 120.0,
+                ".*_hip_roll_joint": 120.0,
+                ".*_hip_pitch_joint": 160.0,
+                ".*_knee_joint": 160.0,
+            },
+
             damping={
-                ".*_hip_yaw_joint": 5.0,
-                ".*_hip_roll_joint": 5.0,
+                ".*_hip_yaw_joint": 4.0,
+                ".*_hip_roll_joint": 4.0,
                 ".*_hip_pitch_joint": 5.0,
                 ".*_knee_joint": 5.0,
             },
-            armature={
-                ".*_hip_.*": 0.01,
-                ".*_knee_joint": 0.01,
+        ),
+
+        # ---------------------------------------------------------------------
+        # Ankles (4 DoF)
+        # ---------------------------------------------------------------------
+        "feet": ImplicitActuatorCfg(
+            joint_names_expr=[
+                ".*_ankle_pitch_joint",
+                ".*_ankle_roll_joint",
+            ],
+
+            effort_limit_sim=35.0,
+            velocity_limit_sim=30.0,
+
+            stiffness={
+                ".*_ankle_pitch_joint": 30.0,
+                ".*_ankle_roll_joint": 30.0,
+            },
+
+            damping={
+                ".*_ankle_pitch_joint": 2.0,
+                ".*_ankle_roll_joint": 2.0,
             },
         ),
 
-        "feet": ImplicitActuatorCfg(
-            effort_limit_sim=20,
-            joint_names_expr=[".*_ankle_pitch_joint", ".*_ankle_roll_joint"],
-            stiffness=20.0,
-            damping=2.0,
-            armature=0.01,
-        ),
-
+        # ---------------------------------------------------------------------
+        # Waist: yaw only (1 DoF)
+        # ---------------------------------------------------------------------
         "waist": ImplicitActuatorCfg(
             joint_names_expr=[
-                "waist_.*_joint",
+                "waist_yaw_joint",
             ],
-            effort_limit={
-                "waist_yaw_joint": 300.0,
-                "waist_roll_joint": 300.0,
-                "waist_pitch_joint": 300.0,
-            },
+
+            effort_limit_sim=88.0,
+            velocity_limit_sim=32.0,
+
             stiffness={
-                "waist_yaw_joint": 200.0,
-                "waist_roll_joint": 200.0,
-                "waist_pitch_joint": 200.0,
+                "waist_yaw_joint": 100.0,
             },
+
             damping={
-                "waist_yaw_joint": 5.0,
-                "waist_roll_joint": 5.0,
-                "waist_pitch_joint": 5.0,
+                "waist_yaw_joint": 4.0,
             },
-            armature=0.01,
         ),
 
+        # ---------------------------------------------------------------------
+        # Arms: shoulder pitch/roll/yaw + elbow + wrist roll (10 DoF)
+        # ---------------------------------------------------------------------
         "arms": ImplicitActuatorCfg(
             joint_names_expr=[
                 ".*_shoulder_pitch_joint",
                 ".*_shoulder_roll_joint",
                 ".*_shoulder_yaw_joint",
                 ".*_elbow_joint",
-                ".*_wrist_.*_joint",
+                ".*_wrist_roll_joint",
             ],
-            effort_limit=300,
-            stiffness=40.0,
-            damping=10.0,
-            armature={
-                ".*_shoulder_.*": 0.01,
-                ".*_elbow_.*": 0.01,
-                ".*_wrist_.*_joint": 0.001,
+
+            effort_limit_sim=25.0,
+            velocity_limit_sim=37.0,
+
+            stiffness={
+                ".*_shoulder_pitch_joint": 40.0,
+                ".*_shoulder_roll_joint": 40.0,
+                ".*_shoulder_yaw_joint": 30.0,
+                ".*_elbow_joint": 30.0,
+                ".*_wrist_roll_joint": 20.0,
+            },
+
+            damping={
+                ".*_shoulder_pitch_joint": 4.0,
+                ".*_shoulder_roll_joint": 4.0,
+                ".*_shoulder_yaw_joint": 3.0,
+                ".*_elbow_joint": 3.0,
+                ".*_wrist_roll_joint": 2.0,
             },
         ),
     },
