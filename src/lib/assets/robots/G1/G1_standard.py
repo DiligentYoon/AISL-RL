@@ -134,8 +134,8 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
             # -----------------------------------------------------------------
             ".*_hip_yaw_joint": 0.0,
             ".*_hip_roll_joint": 0.0,
-            ".*_hip_pitch_joint": -0.1745,
-            ".*_knee_joint": 0.4363,
+            ".*_hip_pitch_joint": -0.0873,
+            ".*_knee_joint": 0.3491,
             ".*_ankle_pitch_joint": -0.2618,
             ".*_ankle_roll_joint": 0.0,
 
