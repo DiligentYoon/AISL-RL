@@ -152,7 +152,7 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
             "left_shoulder_roll_joint": 0.2182,
             "right_shoulder_roll_joint": -0.2182,
             ".*_shoulder_yaw_joint": 0.0,
-            ".*_elbow_joint": 1.5010,
+            ".*_elbow_joint": 1.309,
             ".*_wrist_roll_joint": 0.0,
         },
 
