@@ -33,10 +33,10 @@ from isaaclab.actuators import ImplicitActuatorCfg
 _CURRENT_DIR = Path(__file__).resolve().parent
 
 G1_ASSET = {
-    "urdf_path": str(_CURRENT_DIR / "urdf" / "G1_standard.urdf"),
-    "usd_path": str(_CURRENT_DIR / "usd" / "G1_standard.usd"),
+    "urdf_path": str(_CURRENT_DIR / "urdf" / "G1_23dof.urdf"),
+    "usd_path": str(_CURRENT_DIR / "usd" / "G1_23dof.usd"),
     "usd_dir": str(_CURRENT_DIR / "usd"),
-    "usd_filename": "G1_standard.usd",
+    "usd_filename": "G1_23dof.usd",
 }
 
 Path(G1_ASSET["usd_dir"]).mkdir(parents=True, exist_ok=True)
