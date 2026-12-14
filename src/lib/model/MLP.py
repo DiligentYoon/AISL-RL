@@ -25,14 +25,13 @@ class SharedBackbone(Model):
         self.head_leg = nn.Sequential(nn.Linear(128, d_arm), 
                                       nn.ELU())
 
-    def forward(self, x, role):
+    def forward(self, x):
         g = self.shared(x)
-        if role == "arm":
-            h_arm = self.head_arm(g)
-            return h_arm
-        else:
-            h_leg = self.head_leg(g)
-            return h_leg
+
+        h_arm = self.head_arm(g)
+        h_leg = self.head_leg(g)
+
+        return h_arm, h_leg
         
 
 class SharedActor(Model):
@@ -116,18 +115,16 @@ class SharedActor(Model):
         # forward propagation
 
         # 1. Encoding
-        z_arm = self.encoder["arm"](standardized_input_arm) 
+        z_arm = self.encoder["arm"](standardized_input_arm)
         z_leg = self.encoder["leg"](standardized_input_leg)
 
-        # 2. Shared info concat
-        x_arm = torch.cat([z_arm, z_leg], dim=-1)
-        x_leg = torch.cat([z_leg, z_arm], dim=-1)
+        # 2. Shared information
+        x_shared = torch.cat([z_arm, z_leg], dim=-1)
 
-        # 3. Shared info encoding
-        h_arm = self.shared_backbone(x_arm, role="arm")
-        h_leg = self.shared_backbone(x_leg, role="leg")
+        # 3. Agent-specific context
+        h_arm, h_leg = self.shared_backbone(x_shared)
 
-        # 4. Final input
+        # 4. Local information + shared context
         x_arm = torch.cat([z_arm, h_arm], dim=-1)
         x_leg = torch.cat([z_leg, h_leg], dim=-1)
 
@@ -217,13 +214,13 @@ class Actor(Model):
         #                          nn.Linear(64, self.num_actions),
         #                          nn.Tanh())
         
-        self.net = nn.Sequential(nn.Linear(self.num_observations, 256),
+        self.net = nn.Sequential(nn.Linear(self.num_observations, 512),
+                                 nn.ELU(),
+                                 nn.Linear(512, 256),
                                  nn.ELU(),
                                  nn.Linear(256, 128),
                                  nn.ELU(),
-                                 nn.Linear(128, 64),
-                                 nn.ELU(),
-                                 nn.Linear(64, self.num_actions))
+                                 nn.Linear(128, self.num_actions))
 
         self.log_std_parameter = nn.Parameter(torch.zeros(self.num_actions, device=device), requires_grad=True) # State independent log std
 
@@ -333,13 +330,13 @@ class Critic(Model):
         self.critic_standardizer = RunningMeanStd(shape=self.num_states, device=device)
 
         # Backbone
-        self.net = nn.Sequential(nn.Linear(self.num_states, 256),
+        self.net = nn.Sequential(nn.Linear(self.num_states, 512),
+                                 nn.ELU(),
+                                 nn.Linear(512, 256),
                                  nn.ELU(),
                                  nn.Linear(256, 128),
                                  nn.ELU(),
-                                 nn.Linear(128, 64),
-                                 nn.ELU(),
-                                 nn.Linear(64, 1))
+                                 nn.Linear(128, 1))
 
         # Initialize parameters
         self.init_weights()
