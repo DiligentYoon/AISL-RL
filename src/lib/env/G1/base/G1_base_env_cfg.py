@@ -22,7 +22,7 @@ from isaaclab.markers.config import FRAME_MARKER_CFG
 
 from lib.env.env_cfg import EnvCfg
 from lib.domain_randomizer import randomizer
-from lib.assets.robots.G1.G1_standard import G1CFG
+from lib.assets.robots.G1.G1_23dof import G1_CFG
 
 @configclass
 class EventCfg:
@@ -108,7 +108,7 @@ class G1BaseEnvCfg(EnvCfg):
                                 track_air_time=True)
 
     # robot
-    robot: ArticulationCfg = G1CFG.replace(prim_path="/World/envs/env_.*/Robot")
+    robot: ArticulationCfg = G1_CFG.replace(prim_path="/World/envs/env_.*/Robot")
 
 
     # visualization

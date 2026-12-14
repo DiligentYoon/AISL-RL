@@ -1,7 +1,5 @@
-from typing import Any, Union, Dict, Sequence, Mapping
+from typing import Any, Union, Dict, Sequence
 
-import copy
-import itertools
 import gymnasium as gym
 import os
 
@@ -43,88 +41,56 @@ class CooperativeMAPPO(MAPPO):
         # Shared
         self.shared_actor = self.actors["arm"]
 
-        # Checkpoint Module
-        self.checkpoint_modules = {}
-
-        # Optimizers
-        self.optimizers = {}
-        self.optimizers["actor"] = {}
-        self.optimizers["critic"] = {}
-        
-        # Learning Rate Scheduler
-        self.optimizer_schedulers = {}
-        self.optimizer_schedulers["actor"] = {}
-        self.optimizer_schedulers["critic"] = {}
-        
-        arm_params = []
-        leg_params = []
-
-        if hasattr(self.shared_actor, "encoder"):
-            arm_params += list(self.shared_actor.encoder["arm"].parameters())
-            leg_params += list(self.shared_actor.encoder["leg"].parameters())
-
-        if hasattr(self.shared_actor, "head"):
-            arm_params += list(self.shared_actor.head["arm"].parameters())
-            leg_params += list(self.shared_actor.head["leg"].parameters())
-
-        arm_params += [self.shared_actor.log_std_parameter["arm"]]
-        leg_params += [self.shared_actor.log_std_parameter["leg"]]
-
-        shared_params = list(self.shared_actor.shared_backbone.parameters())
-
-        self.optimizers["actor"]["arm"] = torch.optim.Adam(arm_params, lr=self.learning_rate)
-        self.optimizers["actor"]["leg"] = torch.optim.Adam(leg_params, lr=self.learning_rate)
-        self.optimizers["actor"]["shared"] = torch.optim.Adam(shared_params, lr=self.learning_rate)
-
-        self.optimizers["critic"]["arm"] = torch.optim.Adam(self.critics["arm"].parameters(), lr=self.learning_rate)
-        self.optimizers["critic"]["leg"] = torch.optim.Adam(self.critics["leg"].parameters(), lr=self.learning_rate)
-
-        if self.learning_rate_scheduler is not None:
-            self.optimizer_schedulers["actor"]["arm"] = KLAdaptiveLR(self.optimizers["actor"]["arm"])
-            self.optimizer_schedulers["actor"]["leg"] = KLAdaptiveLR(self.optimizers["actor"]["leg"])
-            self.optimizer_schedulers["actor"]["shared"] = KLAdaptiveLR(self.optimizers["actor"]["shared"])
-            self.optimizer_schedulers["critic"]["arm"] = KLAdaptiveLR(self.optimizers["critic"]["arm"])
-            self.optimizer_schedulers["critic"]["leg"] = KLAdaptiveLR(self.optimizers["critic"]["leg"])
-
-
-        # Checkpoint Modules
-        self.checkpoint_modules["shared"] = {
-            "actor": self.shared_actor,
-            "actor_optimizer": self.optimizers["actor"]["shared"]
+        # One optimizer for the coupled actor; independent critic optimizers.
+        self.optimizers = {
+            "actor": {"shared": torch.optim.Adam(self.shared_actor.parameters(), lr=self.learning_rate)},
+            "critic": {uid: torch.optim.Adam(self.critics[uid].parameters(), lr=self.learning_rate) for uid in self.possible_agents},
         }
 
+        self.optimizer_schedulers = {"actor": {}, "critic": {}}
+        if self.learning_rate_scheduler is not None:
+            self.optimizer_schedulers["actor"]["shared"] = KLAdaptiveLR(self.optimizers["actor"]["shared"])
+            for uid in self.possible_agents:
+                self.optimizer_schedulers["critic"][uid] = KLAdaptiveLR(self.optimizers["critic"][uid])
+
+        # Save the shared actor and its optimizer only once.
+        self.checkpoint_modules = {
+            "shared": {
+                "actor": self.shared_actor,
+                "actor_optimizer": self.optimizers["actor"]["shared"],
+            }
+        }
         for uid in self.possible_agents:
             self.checkpoint_modules[uid] = {
                 "critic": self.critics[uid],
                 "value_standardizer": self.value_standardizers[uid],
-                "actor_optimizer": self.optimizers["actor"][uid],
-                "critic_optimizer": self.optimizers["critic"][uid]
+                "critic_optimizer": self.optimizers["critic"][uid],
             }
 
         # State Space for previled learning & Asyncronous Actor Critic
         if self.is_async_actor_critic:
             self.tensors_names = ["observations", "next_observations",
                                   "states", "next_states",
-                                  "actions", "action_log_probs", 
-                                  "value_preds", "rewards", 
+                                  "actions", "action_log_probs",
+                                  "value_preds", "rewards",
                                   "truncated", "terminated",
                                   "returns", "advantages"]
-            
+
             self.tensors_name_for_update = ["observations", "states",
                                             "actions", "action_log_probs",
                                             "value_preds", "returns", "advantages"]
         else:
             self.tensors_names = ["observations", "next_observations",
-                                  "actions", "action_log_probs", 
-                                  "value_preds", "rewards", 
+                                  "actions", "action_log_probs",
+                                  "value_preds", "rewards",
                                   "truncated", "terminated",
                                   "returns", "advantages"]
 
-            self.tensors_name_for_update = ["observations", 
+            self.tensors_name_for_update = ["observations",
                                             "actions", "action_log_probs",
                                             "value_preds", "returns", "advantages"]
-        
-        # Shared Info 
+
+        # Shared Info
         self.shared_infos = False
 
         if self.shared_infos:
@@ -136,48 +102,29 @@ class CooperativeMAPPO(MAPPO):
 
 
     def save(self, path: str, path_onnx: str | None = None):
-        modules = {}
-        # Shared module
-        shared_module = {}
-        for name, module in self.checkpoint_modules["shared"].items():
-            shared_module[name] = module.state_dict()
-        modules["shared"] = shared_module
-
-        # Independent modules
-        for uid in self.possible_agents:
-            uid_module = {}
-            for name, module in self.checkpoint_modules[uid].items():
-                uid_module[name] = module.state_dict()
-
-            modules[uid] = uid_module
-            
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        modules = {
+            group: {name: module.state_dict() for name, module in group_modules.items()}
+            for group, group_modules in self.checkpoint_modules.items()
+        }
+        modules["actor_optimizer_layout"] = "unified_v1"
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         torch.save(modules, path)
 
-
-    def load(self, path):
+    def load(self, path, load_optimizers: bool = True):
         modules = torch.load(path, map_location=self.device)
-        # Shared module
-        for name, data in modules["shared"].items():
-            module = self.checkpoint_modules["shared"].get(name, None)
-            if module is not None:
-                module.load_state_dict(data)
-            else:
-                print(f"Cannot load the {name} module. The agent doesn't have such an instance")
+        if not isinstance(modules, dict):
+            raise RuntimeError(f"Invalid checkpoint: {path}")
 
-        # Independent modules
-        if type(modules) is dict:
-            for uid in self.possible_agents:
-                for name, data in modules[uid].items():
-                    module = self.checkpoint_modules[uid].get(name, None)
-                    if module is not None:
-                        module.load_state_dict(data)
-                    else:
-                        print(f"Cannot load the {name} module. The agent doesn't have such an instance")
-        else:
-            raise RuntimeError(f"Cannot load the module at {path}. It is not a dictionary")
+        # Old checkpoints contain three separate actor optimizers.
+        if load_optimizers and modules.get("actor_optimizer_layout") != "unified_v1":
+            raise RuntimeError("Incompatible actor optimizer layout.")
 
-    
+        for group, group_modules in self.checkpoint_modules.items():
+            for name, module in group_modules.items():
+                if not load_optimizers and name.endswith("_optimizer"):
+                    continue
+                module.load_state_dict(modules[group][name])
+
     def act(self, observations, infos, timestep, deterministic = False, update_rms = False):
         """
         Process the environment's observations to make a decision (actions) using the main policy
@@ -187,7 +134,7 @@ class CooperativeMAPPO(MAPPO):
             infos(dict[str, torch.Tensor]): Environment's additional information for RMA Functionality
             timestep(int): Current timestep
             deterministic(bool): Deterministic action (No Gaussian)
-            update_rms(bool): Update a Runningmeanstd distrubution
+            update_rms(bool): Retained for caller compatibility. RMS is updated only between rollouts.
 
         Returns:
             actions : RL actions
@@ -213,7 +160,7 @@ class CooperativeMAPPO(MAPPO):
         entropy  = torch.stack([d[2] for d in data], dim=-1) # [A]
 
         return raw_actions, log_probs, entropy
-    
+
 
     def insert_data(self,
                     observations: torch.Tensor,
@@ -226,7 +173,7 @@ class CooperativeMAPPO(MAPPO):
                     truncated: torch.Tensor,
                     terminated: torch.Tensor,
                     infos: Any) -> None:
-        
+
         """
         Record an environment transition in buffer
 
@@ -250,15 +197,15 @@ class CooperativeMAPPO(MAPPO):
         # Reshape for multi agent scale [B * N, 1] -> [B, N]
         buffer_action_log_probs = action_log_probs.view(-1, self.num_agents).clone()
         buffer_rewards = rewards.view(-1, self.num_agents).clone()
-        
+
         critic_inputs = states if states is not None else observations
 
 
         for i, uid in enumerate(self.possible_agents):
             with torch.no_grad():
-                value_preds, _, _ = self.critics[uid](critic_inputs[uid]) # [E, 1]
+                value_preds, _, _ = self.critics[uid](critic_inputs[uid], update_rms=False) # [E, 1]
                 value_preds = self.value_standardizers[uid].destandardize(value_preds)
-                
+
             # time-limit (truncation) bootstrapping
             if self.time_limit_bootstrap:
                 buffer_rewards[:, i:i+1] += self.discount_factor * value_preds * truncated # [E, 1]
@@ -313,17 +260,17 @@ class CooperativeMAPPO(MAPPO):
                                                 value_preds=value_preds)
 
 
-    def update(self) -> float:
+    def update(self) -> tuple[float, float, float, float, None]:
         """
         Algorithm's main update step
         """
         for uid in self.possible_agents:
             with torch.no_grad():
                 critic_input = self.buffer[uid].get_tensor_by_name("next_states")[-1] if self.is_async_actor_critic else self.buffer[uid].get_tensor_by_name("next_observations")[-1]
-                last_values, _, _ = self.critics[uid](critic_input)
+                last_values, _, _ = self.critics[uid](critic_input, update_rms=False)
                 last_values = self.value_standardizers[uid].destandardize(last_values)
-                    
-        
+
+
             # GAE Calculation
             self.buffer[uid].compute_gae(last_values, self.discount_factor, self.gae_lambda)
 
@@ -334,7 +281,7 @@ class CooperativeMAPPO(MAPPO):
             self.buffer[uid].set_tensor_by_name("returns", returns.reshape(self.buffer[uid].buffer_size, -1, 1))
 
             self.set_running_mode(mode="train", uid=uid)
-        
+
         # ==== Cooperative Training Pipeline ====
 
         # Loss initialization
@@ -343,11 +290,8 @@ class CooperativeMAPPO(MAPPO):
         cumulative_value_loss = 0
 
         # Parameter Update
-        kl_divergences = {
-            "arm": [],
-            "leg": []
-        }
-        
+        kl_divergences = {uid: [] for uid in self.possible_agents}
+
         # Sample mini batch (Indexing Sharing)
         indexes = torch.randperm(len(self.buffer["arm"]), dtype=torch.long)
 
@@ -356,15 +300,16 @@ class CooperativeMAPPO(MAPPO):
             names=self.tensors_name_for_update,
             indexes=indexes,
             mini_batches=self.mini_batches)
-        
+
         mini_batches_l = self.buffer["leg"].sample_by_index(
             names=self.tensors_name_for_update,
             indexes=indexes,
             mini_batches=self.mini_batches
         )
 
-    
+
         for epoch in range(self.learning_epochs):
+            epoch_kl = {uid: [] for uid in self.possible_agents}
             for mb_a, mb_l in zip(mini_batches_a, mini_batches_l):
                 # (mini batch size, Data-specific)
                 if self.is_async_actor_critic:
@@ -377,7 +322,7 @@ class CooperativeMAPPO(MAPPO):
                         sampled_returns_a,
                         sampled_advantages_a,
                         sampled_infos_a) = mb_a
-                        
+
                         (sampled_observations_l,
                         sampled_states_l,
                         sampled_actions_l,
@@ -387,7 +332,7 @@ class CooperativeMAPPO(MAPPO):
                         sampled_advantages_l,
                         sampled_infos_l) = mb_l
 
-                        shared_info = sampled_infos_a 
+                        shared_info = sampled_infos_a
 
                     else:
                         (sampled_observations_a,
@@ -397,7 +342,7 @@ class CooperativeMAPPO(MAPPO):
                         sampled_value_preds_a,
                         sampled_returns_a,
                         sampled_advantages_a) = mb_a
-                        
+
                         (sampled_observations_l,
                         sampled_states_l,
                         sampled_actions_l,
@@ -412,12 +357,12 @@ class CooperativeMAPPO(MAPPO):
                         "arm": sampled_observations_a,
                         "leg": sampled_observations_l
                     }
-                    
+
                     critic_input = {
                         "arm": sampled_states_a,
                         "leg": sampled_states_l
-                    }  
-                
+                    }
+
                 else:
                     if self.shared_infos:
                         (sampled_observations_a,
@@ -454,12 +399,12 @@ class CooperativeMAPPO(MAPPO):
                         sampled_advantages_l) = mb_l
 
                         shared_info = {}
-            
+
                     actor_input = {
                         "arm": sampled_observations_a,
                         "leg": sampled_observations_l
                     }
-                    
+
                     critic_input = {
                         "arm": sampled_observations_a,
                         "leg": sampled_observations_l
@@ -469,12 +414,12 @@ class CooperativeMAPPO(MAPPO):
                     "arm": sampled_actions_a,
                     "leg": sampled_actions_l
                 }
-            
+
                 sampled_action_log_probs = {
                     "arm": sampled_action_log_probs_a,
                     "leg": sampled_action_log_probs_l
                 }
-            
+
                 sampled_value_preds = {
                     "arm": sampled_value_preds_a,
                     "leg": sampled_value_preds_l,
@@ -495,7 +440,7 @@ class CooperativeMAPPO(MAPPO):
                                                                   shared_infos=shared_info,
                                                                   taken_actions=sampled_actions,
                                                                   deterministic=False,
-                                                                  update_rms = not epoch)
+                                                                  update_rms=not epoch)
                 # Loss calculation
                 policy_losses = {}
                 value_losses = {}
@@ -510,7 +455,8 @@ class CooperativeMAPPO(MAPPO):
                         ratio = new_log_probs[uid] - sampled_action_log_probs[uid]
                         kl_divergence = ((torch.exp(ratio) - 1) - ratio).mean()
                         kl_divergences[uid].append(kl_divergence)
-                    
+                        epoch_kl[uid].append(kl_divergence)
+
                     # Compute entropy loss
                     if self.entropy_loss_scale:
                         entropy_losses[uid] = -self.entropy_loss_scale * new_entropy[uid]
@@ -536,54 +482,26 @@ class CooperativeMAPPO(MAPPO):
                     policy_losses[uid] = policy_loss
                     value_losses[uid] = value_loss
 
-                # Parameter setting
-                arm_params = []
-                leg_params = []
+                # Retain the original agent-wise PPO objectives.
+                policy_total = sum(policy_losses[uid] + entropy_losses[uid] for uid in self.possible_agents)
+                value_total = sum(value_losses.values())
 
-                if hasattr(self.shared_actor, "encoder"):
-                    arm_params += list(self.shared_actor.encoder["arm"].parameters())
-                    leg_params += list(self.shared_actor.encoder["leg"].parameters())
-
-                if hasattr(self.shared_actor, "head"):
-                    arm_params += list(self.shared_actor.head["arm"].parameters())
-                    leg_params += list(self.shared_actor.head["leg"].parameters())
-
-                arm_params += [self.shared_actor.log_std_parameter["arm"]]
-                leg_params += [self.shared_actor.log_std_parameter["leg"]]
-
-                shared_params = list(self.shared_actor.shared_backbone.parameters())
-
-                # Total Loss
-                policy_total = (policy_losses["arm"] + entropy_losses["arm"]) + \
-                               (policy_losses["leg"] + entropy_losses["leg"])
-
-                value_total  = value_losses["arm"] + value_losses["leg"]
-
-                # Optimizer Step
-                self.optimizers["actor"]["arm"].zero_grad(set_to_none=True)
-                self.optimizers["actor"]["leg"].zero_grad(set_to_none=True)
+                # Accumulate both policy gradients before changing any parameter.
                 self.optimizers["actor"]["shared"].zero_grad(set_to_none=True)
-                self.optimizers["critic"]["arm"].zero_grad(set_to_none=True)
-                self.optimizers["critic"]["leg"].zero_grad(set_to_none=True)
+                for uid in self.possible_agents:
+                    self.optimizers["critic"][uid].zero_grad(set_to_none=True)
 
-                # Back propagation
                 policy_total.backward()
                 value_total.backward()
 
-                # Grad Clipping
                 if self.grad_norm_clip > 0:
-                    nn.utils.clip_grad_norm_(arm_params, self.grad_norm_clip)
-                    nn.utils.clip_grad_norm_(leg_params, self.grad_norm_clip)
-                    nn.utils.clip_grad_norm_(shared_params, self.grad_norm_clip)
-                    nn.utils.clip_grad_norm_(self.critics["arm"].parameters(), self.grad_norm_clip)
-                    nn.utils.clip_grad_norm_(self.critics["leg"].parameters(), self.grad_norm_clip)
+                    nn.utils.clip_grad_norm_(self.shared_actor.parameters(), self.grad_norm_clip)
+                    for uid in self.possible_agents:
+                        nn.utils.clip_grad_norm_(self.critics[uid].parameters(), self.grad_norm_clip)
 
-                # Step
-                self.optimizers["actor"]["arm"].step()
-                self.optimizers["actor"]["leg"].step()
                 self.optimizers["actor"]["shared"].step()
-                self.optimizers["critic"]["arm"].step()
-                self.optimizers["critic"]["leg"].step()
+                for uid in self.possible_agents:
+                    self.optimizers["critic"][uid].step()
 
                 # Update cumulative losses
                 cumulative_policy_loss += policy_total.item()
@@ -592,19 +510,20 @@ class CooperativeMAPPO(MAPPO):
                     cumulative_entropy_loss += (entropy_losses["arm"] + entropy_losses["leg"]).item()
 
             if self.learning_rate_scheduler is not None:
-                kl_arm = torch.tensor(kl_divergences["arm"], device=self.device).mean()
-                kl_leg = torch.tensor(kl_divergences["leg"], device=self.device).mean()
-                self.optimizer_schedulers["actor"]["arm"].step(kl_arm.item())
-                self.optimizer_schedulers["actor"]["leg"].step(kl_leg.item())
-                self.optimizer_schedulers["actor"]["shared"].step((kl_arm.item() + kl_leg.item()) / 2)
-                self.optimizer_schedulers["critic"]["arm"].step(kl_arm.item())
-                self.optimizer_schedulers["critic"]["leg"].step(kl_leg.item())
-
+                # Use this epoch's KL for scheduling, not the cumulative KL.
+                kl_mean = {
+                    uid: torch.stack(epoch_kl[uid]).mean().item()
+                    for uid in self.possible_agents
+                }
+                self.optimizer_schedulers["actor"]["shared"].step(max(kl_mean.values()))
+                for uid in self.possible_agents:
+                    # self.optimizer_schedulers["critic"][uid].step(kl_mean[uid])
+                    self.optimizer_schedulers["critic"][uid].step(max(kl_mean.values()))
 
         self.set_running_mode("eval")
         mean_policy_loss = cumulative_policy_loss / (self.learning_epochs * self.mini_batches * self.num_agents)
         mean_value_loss = cumulative_value_loss / (self.learning_epochs * self.mini_batches * self.num_agents)
         mean_entropy_loss = cumulative_entropy_loss / (self.learning_epochs * self.mini_batches * self.num_agents)
-        mean_kl_divergence = (sum(kl_divergences["arm"]) + sum(kl_divergences["leg"])).item() / (self.learning_epochs * self.mini_batches * self.num_agents)
-                
+        mean_kl_divergence = torch.stack([kl for uid in self.possible_agents for kl in kl_divergences[uid]]).mean().item()
+
         return mean_policy_loss, mean_value_loss, mean_entropy_loss, mean_kl_divergence, None
