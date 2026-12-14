@@ -34,7 +34,7 @@ from isaaclab.utils.version import get_isaac_sim_version
 from isaaclab.envs.ui import ViewportCameraController
 from isaaclab.utils.buffers.circular_buffer import CircularBuffer
 
-from lib.domain_randomizer.noise_model import gaussian_noise, uniform_noise, constant_noise
+from lib.domain_randomizer.noise_model import gaussian_noise, uniform_noise, constant_noise, apply_observation_noise
 from lib.utils.space_utils import sample_space, spec_to_gym_space
 from lib.curriculum import CurriculumManager
 from .env_cfg import EnvCfg
@@ -194,8 +194,18 @@ class Env(gym.Env):
         self.reset_buf = torch.zeros(self.num_envs, dtype=torch.bool, device=self.sim.device)
         # --- init history buffers
         if self.cfg.history_length > 0:
-            self.state_history_buf = CircularBuffer(max_len=self.cfg.history_length, batch_size=self.num_envs, device=self.device)
-            self.obs_history_buf = CircularBuffer(max_len=self.cfg.history_length, batch_size=self.num_envs, device=self.device)
+            self.state_history_buf: dict[str, CircularBuffer] | CircularBuffer
+            self.obs_history_buf: dict[str, CircularBuffer] | CircularBuffer
+
+            if self.cfg.num_agents > 1:
+                self.state_history_buf = {}
+                self.obs_history_buf = {}
+                for uid in self.cfg.possible_agents:
+                    self.state_history_buf[uid] = CircularBuffer(max_len=self.cfg.history_length, batch_size=self.num_envs, device=self.device)
+                    self.obs_history_buf[uid] = CircularBuffer(max_len=self.cfg.history_length, batch_size=self.num_envs, device=self.device)
+            else:
+                self.state_history_buf = CircularBuffer(max_len=self.cfg.history_length, batch_size=self.num_envs, device=self.device)
+                self.obs_history_buf = CircularBuffer(max_len=self.cfg.history_length, batch_size=self.num_envs, device=self.device)
 
         # setup the action and observation spaces for Gym
         self._configure_gym_env_spaces()
@@ -323,13 +333,23 @@ class Env(gym.Env):
                 self.sim.render()
 
         if self.cfg.history_length > 0:
-            self.obs_history_buf.reset()
-            self.state_history_buf.reset()
+            if self.cfg.num_agents > 1:
+                for uid in self.cfg.possible_agents:
+                    self.obs_history_buf[uid].reset()
+                    self.state_history_buf[uid].reset()
 
-            obs_hist_dim = int(self.cfg.observation_space / (1 + self.cfg.history_length))
-            state_hist_dim = int(self.cfg.state_space / (1 + self.cfg.history_length))
-            self.obs_history_buf.append(torch.zeros(self.num_envs, obs_hist_dim, dtype=torch.float32, device=self.device))
-            self.state_history_buf.append(torch.zeros(self.num_envs, state_hist_dim, dtype=torch.float32, device=self.device))
+                    obs_hist_dim = int(self.cfg.observation_space[uid] / (1 + self.cfg.history_length))
+                    state_hist_dim = int(self.cfg.state_space[uid] / (1 + self.cfg.history_length))
+                    self.obs_history_buf[uid].append(torch.zeros(self.num_envs, obs_hist_dim, dtype=torch.float32, device=self.device))
+                    self.state_history_buf[uid].append(torch.zeros(self.num_envs, state_hist_dim, dtype=torch.float32, device=self.device))                    
+            else:
+                self.obs_history_buf.reset()
+                self.state_history_buf.reset()
+
+                obs_hist_dim = int(self.cfg.observation_space / (1 + self.cfg.history_length))
+                state_hist_dim = int(self.cfg.state_space / (1 + self.cfg.history_length))
+                self.obs_history_buf.append(torch.zeros(self.num_envs, obs_hist_dim, dtype=torch.float32, device=self.device))
+                self.state_history_buf.append(torch.zeros(self.num_envs, state_hist_dim, dtype=torch.float32, device=self.device))
         
         # update observations
         self.obs_buf = self._get_observations()
@@ -338,14 +358,9 @@ class Env(gym.Env):
         # add observation noise
         # note: we apply no noise to the state space (since it is used for critic networks)
         if self.cfg.observation_noise_type:
-            if self.cfg.observation_noise_type == "gaussian":
-                self.obs_buf = gaussian_noise(self.obs_buf, **self.cfg.observation_noise_params)
-            elif self.cfg.observation_noise_type == "uniform":
-                self.obs_buf = uniform_noise(self.obs_buf, **self.cfg.observation_noise_params)
-            elif self.cfg.observation_noise_type == "constant":
-                self.obs_buf = constant_noise(self.obs_buf, **self.cfg.observation_noise_params)
-            else:
-                raise RuntimeError(f"Unknown observation noise type: {self.cfg.observation_noise_type}")
+            self.obs_buf = apply_observation_noise(self.obs_buf, 
+                                                   self.cfg.observation_noise_type, 
+                                                   **self.cfg.observation_noise_params)
 
         # return observations and extras with shallow copy
         return self.obs_buf, self.state_buf, dict(self.extras)
@@ -379,24 +394,22 @@ class Env(gym.Env):
                 action[k] = action[k].to(self.device)
         else:
             action = action.to(self.device)
-        # add action noise
-        if self.cfg.action_noise_type:
-            if self.cfg.action_noise_type == "gaussian":
-                action = gaussian_noise(action, **self.cfg.action_noise_params)
-            elif self.cfg.action_noise_type == "uniform":
-                action = uniform_noise(action, **self.cfg.action_noise_params)
-            elif self.cfg.action_noise_type == "constant":
-                action = constant_noise(action, **self.cfg.action_noise_params)
-            else:
-                raise RuntimeError(f"Unknown action noise type: {self.cfg.action_noise_type}")
 
         # add data to history buffer
         if self.cfg.history_length > 0:
-            obs_hist_dim = int(self.cfg.observation_space / (1+self.cfg.history_length))
-            state_hist_dim = int(self.cfg.state_space / (1+self.cfg.history_length))
+            if self.cfg.num_agents > 1:
+                for uid in self.cfg.possible_agents:
+                    obs_hist_dim = int(self.cfg.observation_space[uid] / (1+self.cfg.history_length))
+                    state_hist_dim = int(self.cfg.state_space[uid] / (1+self.cfg.history_length))
 
-            self.obs_history_buf.append(self.obs_buf[:, :obs_hist_dim])
-            self.state_history_buf.append(self.state_buf[:, :state_hist_dim])
+                    self.obs_history_buf[uid].append(self.obs_buf[uid][:, :obs_hist_dim])
+                    self.state_history_buf[uid].append(self.state_buf[uid][:, :state_hist_dim])
+            else:
+                obs_hist_dim = int(self.cfg.observation_space / (1+self.cfg.history_length))
+                state_hist_dim = int(self.cfg.state_space / (1+self.cfg.history_length))
+
+                self.obs_history_buf.append(self.obs_buf[:, :obs_hist_dim])
+                self.state_history_buf.append(self.state_buf[:, :state_hist_dim])
 
         # process actions
         self._pre_physics_step(action)
@@ -476,14 +489,9 @@ class Env(gym.Env):
         # add observation noise
         # note: we apply no noise to the state space (since it is used for critic networks)
         if self.cfg.observation_noise_type:
-            if self.cfg.observation_noise_type == "gaussian":
-                self.obs_buf = gaussian_noise(self.obs_buf, **self.cfg.observation_noise_params)
-            elif self.cfg.observation_noise_type == "uniform":
-                self.obs_buf = uniform_noise(self.obs_buf, **self.cfg.observation_noise_params)
-            elif self.cfg.observation_noise_type == "constant":
-                self.obs_buf = constant_noise(self.obs_buf, **self.cfg.observation_noise_params)
-            else:
-                raise RuntimeError(f"Unknown observation noise type: {self.cfg.observation_noise_type}")
+            self.obs_buf = apply_observation_noise(self.obs_buf, 
+                                                   self.cfg.observation_noise_type, 
+                                                   **self.cfg.observation_noise_params)
 
         # update viz data
         if (self.cfg.viz_data is not None):
@@ -703,11 +711,19 @@ class Env(gym.Env):
 
         # reset history count
         if self.cfg.history_length > 0:
-            self.state_history_buf.reset(env_ids)
-            self.obs_history_buf.reset(env_ids)
+            if self.cfg.num_agents > 1:
+                for uid in self.cfg.possible_agents:
+                    self.state_history_buf[uid].reset(env_ids)
+                    self.obs_history_buf[uid].reset(env_ids)
 
-            self.state_history_buf._num_pushes[env_ids] = 1
-            self.obs_history_buf._num_pushes[env_ids] = 1
+                    self.state_history_buf[uid]._num_pushes[env_ids] = 1
+                    self.obs_history_buf[uid]._num_pushes[env_ids] = 1
+            else:
+                self.state_history_buf.reset(env_ids)
+                self.obs_history_buf.reset( env_ids)
+
+                self.state_history_buf._num_pushes[env_ids] = 1
+                self.obs_history_buf._num_pushes[env_ids] = 1
 
     """
     Implementation-specific functions.

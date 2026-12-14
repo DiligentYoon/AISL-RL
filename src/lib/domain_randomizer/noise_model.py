@@ -12,9 +12,9 @@ from typing import Literal
 
 import torch
 
-##
+# ==================
 # Internal helpers.
-##
+# ==================
 
 def _ensure_tensor(value, data: torch.Tensor) -> torch.Tensor:
     """Convert scalar/list/tensor to a tensor matching data's dtype and device."""
@@ -25,9 +25,9 @@ def _ensure_tensor(value, data: torch.Tensor) -> torch.Tensor:
     return value
 
 
-##
+# ==================
 # Noise as functions.
-##
+# ==================
 
 def constant_noise(data: torch.Tensor, bias: float, operation: str = "add") -> torch.Tensor:
     """Applies a constant noise bias to a given data set.
@@ -156,3 +156,113 @@ def build_noise_uniform_vector(groups: dict) -> list:
         n_max.extend([high] * dim)
 
     return n_min, n_max
+
+
+def build_multi_agent_noise_uniform_vector(shared_groups: dict, agent_groups: dict, operation: str="add") -> dict:
+    """Build indexed noise layouts for multi-agent observations."""
+
+    layouts = {}
+
+    for agent, groups in agent_groups.items():
+        layout = []
+        start = 0
+
+        for name, spec in groups.items():
+            is_shared = spec is None
+
+            if is_shared:
+                spec = shared_groups[name]
+
+            dim = spec["dim"]
+            end = start + dim
+
+            layout.append({
+                "indices": slice(start, end),
+                "shared_key": name if is_shared else None,
+                "params": {
+                    key: value
+                    for key, value in spec.items()
+                    if key != "dim"
+                },
+            })
+
+            start = end
+
+        layouts[agent] = {
+            "groups": layout,
+            "dim": start,
+        }
+
+    return {
+        "layouts": layouts,
+        "operation": operation,
+    }
+
+
+def apply_observation_noise(data: torch.Tensor | dict[str, torch.Tensor], noise_type: str, **noise_params) -> torch.Tensor | dict[str, torch.Tensor]:
+    """Apply noise to single- or multi-agent observations."""
+
+    noise_functions = {
+        "uniform": uniform_noise,
+        "gaussian": gaussian_noise,
+        "constant": constant_noise,
+    }
+
+    if noise_type not in noise_functions:
+        raise RuntimeError(f"Unknown observation noise type: {noise_type}")
+
+    noise_fn = noise_functions[noise_type]
+
+    # Single-Agent
+    if isinstance(data, torch.Tensor):
+        return noise_fn(data, **noise_params)
+
+    # Multi-Agent
+    layouts = noise_params["layouts"]
+    operation = noise_params.get("operation", "add")
+
+    shared_noise = {}
+    noisy_data = {}
+
+    for agent, obs in data.items():
+        layout = layouts[agent]
+
+        if obs.shape[-1] != layout["dim"]:
+            raise ValueError(
+                f"{agent}: Observation dimension mismatch. "
+                f"Expected {layout['dim']}, got {obs.shape[-1]}"
+            )
+
+        noisy_obs = obs.clone()
+
+        for group in layout["groups"]:
+            indices = group["indices"]
+            shared_key = group["shared_key"]
+            params = group["params"]
+
+            obs_group = obs[..., indices]
+
+            # Agent-specific noise
+            if shared_key is None:
+                noisy_obs[..., indices] = noise_fn(obs_group, **params, operation=operation)
+                continue
+
+            # Sample shared noise only once
+            if shared_key not in shared_noise:
+                shared_noise[shared_key] = noise_fn(obs_group, **params, operation="abs")
+
+            noise = shared_noise[shared_key]
+
+            # Apply shared noise
+            if operation == "add":
+                noisy_obs[..., indices] = obs_group + noise
+            elif operation == "scale":
+                noisy_obs[..., indices] = obs_group * noise
+            elif operation == "abs":
+                noisy_obs[..., indices] = noise
+            else:
+                raise ValueError(f"Unknown operation: {operation}")
+
+        noisy_data[agent] = noisy_obs
+
+    return noisy_data

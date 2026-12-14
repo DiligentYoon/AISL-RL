@@ -8,21 +8,21 @@ from lib.model.model import Model
 
 
 class SharedBackbone(Model):
-    def __init__(self, in_dim, d_arm=128, d_leg=128):
+    def __init__(self, in_dim, hidden_dim=256, d_arm=128, d_leg=128):
         super().__init__()
 
         self.d_arm = d_arm
         self.d_leg = d_leg
 
-        self.shared = nn.Sequential(nn.Linear(in_dim, 128), 
+        self.shared = nn.Sequential(nn.Linear(in_dim, hidden_dim), 
                                     nn.ELU(),
-                                    nn.Linear(128, 128), 
+                                    nn.Linear(hidden_dim, hidden_dim), 
                                     nn.ELU())
         
-        self.head_arm = nn.Sequential(nn.Linear(128, d_arm), 
+        self.head_arm = nn.Sequential(nn.Linear(hidden_dim, d_arm), 
                                       nn.ELU())
         
-        self.head_leg = nn.Sequential(nn.Linear(128, d_arm), 
+        self.head_leg = nn.Sequential(nn.Linear(hidden_dim, d_leg), 
                                       nn.ELU())
 
     def forward(self, x):
