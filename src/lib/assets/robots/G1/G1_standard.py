@@ -1,4 +1,5 @@
 from pathlib import Path
+import math
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg
@@ -92,6 +93,43 @@ else:
 
 
 # -----------------------------------------------------------------------------
+# Motor reflected inertia
+# -----------------------------------------------------------------------------
+
+ARMATURE_5020 = 0.003609725
+ARMATURE_7520_14 = 0.010177520
+ARMATURE_7520_22 = 0.025101925
+
+# Parallel ankle mechanism
+ARMATURE_ANKLE = 2.0 * ARMATURE_5020
+
+# -----------------------------------------------------------------------------
+# PD gain design
+# -----------------------------------------------------------------------------
+
+NATURAL_FREQ = 10.0 * 2.0 * math.pi
+DAMPING_RATIO = 2.0
+
+STIFFNESS_5020 = ARMATURE_5020 * NATURAL_FREQ**2
+STIFFNESS_7520_14 = ARMATURE_7520_14 * NATURAL_FREQ**2
+STIFFNESS_7520_22 = ARMATURE_7520_22 * NATURAL_FREQ**2
+STIFFNESS_ANKLE = ARMATURE_ANKLE * NATURAL_FREQ**2
+
+DAMPING_5020 = (
+    2.0 * DAMPING_RATIO * ARMATURE_5020 * NATURAL_FREQ
+)
+DAMPING_7520_14 = (
+    2.0 * DAMPING_RATIO * ARMATURE_7520_14 * NATURAL_FREQ
+)
+DAMPING_7520_22 = (
+    2.0 * DAMPING_RATIO * ARMATURE_7520_22 * NATURAL_FREQ
+)
+DAMPING_ANKLE = (
+    2.0 * DAMPING_RATIO * ARMATURE_ANKLE * NATURAL_FREQ
+)
+
+
+# -----------------------------------------------------------------------------
 # G1 Articulation Configuration
 # -----------------------------------------------------------------------------
 
@@ -164,9 +202,9 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
     soft_joint_pos_limit_factor=0.9,
 
     actuators={
-        # ---------------------------------------------------------------------
+        # -------------------------------------------------------------------------
         # Legs: hip + knee (8 DoF)
-        # ---------------------------------------------------------------------
+        # -------------------------------------------------------------------------
         "legs": ImplicitActuatorCfg(
             joint_names_expr=[
                 ".*_hip_yaw_joint",
@@ -190,23 +228,30 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
             },
 
             stiffness={
-                ".*_hip_yaw_joint": 120.0,
-                ".*_hip_roll_joint": 120.0,
-                ".*_hip_pitch_joint": 160.0,
-                ".*_knee_joint": 160.0,
+                ".*_hip_yaw_joint": STIFFNESS_7520_14,
+                ".*_hip_roll_joint": STIFFNESS_7520_22,
+                ".*_hip_pitch_joint": STIFFNESS_7520_22,
+                ".*_knee_joint": STIFFNESS_7520_22,
             },
 
             damping={
-                ".*_hip_yaw_joint": 4.0,
-                ".*_hip_roll_joint": 4.0,
-                ".*_hip_pitch_joint": 5.0,
-                ".*_knee_joint": 5.0,
+                ".*_hip_yaw_joint": DAMPING_7520_14,
+                ".*_hip_roll_joint": DAMPING_7520_22,
+                ".*_hip_pitch_joint": DAMPING_7520_22,
+                ".*_knee_joint": DAMPING_7520_22,
+            },
+
+            armature={
+                ".*_hip_yaw_joint": ARMATURE_7520_14,
+                ".*_hip_roll_joint": ARMATURE_7520_22,
+                ".*_hip_pitch_joint": ARMATURE_7520_22,
+                ".*_knee_joint": ARMATURE_7520_22,
             },
         ),
 
-        # ---------------------------------------------------------------------
-        # Ankles (4 DoF)
-        # ---------------------------------------------------------------------
+        # -------------------------------------------------------------------------
+        # Ankles: parallel mechanism (4 DoF)
+        # -------------------------------------------------------------------------
         "feet": ImplicitActuatorCfg(
             joint_names_expr=[
                 ".*_ankle_pitch_joint",
@@ -216,20 +261,14 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
             effort_limit_sim=35.0,
             velocity_limit_sim=30.0,
 
-            stiffness={
-                ".*_ankle_pitch_joint": 30.0,
-                ".*_ankle_roll_joint": 30.0,
-            },
-
-            damping={
-                ".*_ankle_pitch_joint": 2.0,
-                ".*_ankle_roll_joint": 2.0,
-            },
+            stiffness=STIFFNESS_ANKLE,
+            damping=DAMPING_ANKLE,
+            armature=ARMATURE_ANKLE,
         ),
 
-        # ---------------------------------------------------------------------
+        # -------------------------------------------------------------------------
         # Waist: yaw only (1 DoF)
-        # ---------------------------------------------------------------------
+        # -------------------------------------------------------------------------
         "waist": ImplicitActuatorCfg(
             joint_names_expr=[
                 "waist_yaw_joint",
@@ -238,18 +277,14 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
             effort_limit_sim=88.0,
             velocity_limit_sim=32.0,
 
-            stiffness={
-                "waist_yaw_joint": 100.0,
-            },
-
-            damping={
-                "waist_yaw_joint": 4.0,
-            },
+            stiffness=STIFFNESS_7520_14,
+            damping=DAMPING_7520_14,
+            armature=ARMATURE_7520_14,
         ),
 
-        # ---------------------------------------------------------------------
-        # Arms: shoulder pitch/roll/yaw + elbow + wrist roll (10 DoF)
-        # ---------------------------------------------------------------------
+        # -------------------------------------------------------------------------
+        # Arms: shoulder + elbow + wrist roll (10 DoF)
+        # -------------------------------------------------------------------------
         "arms": ImplicitActuatorCfg(
             joint_names_expr=[
                 ".*_shoulder_pitch_joint",
@@ -262,21 +297,9 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
             effort_limit_sim=25.0,
             velocity_limit_sim=37.0,
 
-            stiffness={
-                ".*_shoulder_pitch_joint": 40.0,
-                ".*_shoulder_roll_joint": 40.0,
-                ".*_shoulder_yaw_joint": 30.0,
-                ".*_elbow_joint": 30.0,
-                ".*_wrist_roll_joint": 20.0,
-            },
-
-            damping={
-                ".*_shoulder_pitch_joint": 4.0,
-                ".*_shoulder_roll_joint": 4.0,
-                ".*_shoulder_yaw_joint": 3.0,
-                ".*_elbow_joint": 3.0,
-                ".*_wrist_roll_joint": 2.0,
-            },
+            stiffness=STIFFNESS_5020,
+            damping=DAMPING_5020,
+            armature=ARMATURE_5020,
         ),
     },
 )
