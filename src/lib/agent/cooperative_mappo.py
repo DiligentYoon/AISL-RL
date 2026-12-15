@@ -131,6 +131,10 @@ class CooperativeMAPPO(MAPPO):
                     path_onnx,
                     input_names=["observations"],
                     output_names=["actions"],
+                    dynamic_axes={
+                        "observations": {0: "batch"},
+                        "actions": {0: "batch"},
+                    },
                     opset_version=17,
             )
 
