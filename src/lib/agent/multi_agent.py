@@ -101,15 +101,14 @@ class MultiAgent:
             path_onnx: Path to save the deterministic ONNX actor (TODO: Multi-agent ONNX export is not supported yet — per-uid export would write one file per agent.)
         """
         modules = {}
-        for uid in self.possible_agents:
-            uid_module = {}
-            for name, module in self.checkpoint_modules[uid].items():
-                uid_module[name] = module.state_dict()
 
-            modules[uid] = uid_module
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            torch.save(modules, path)
-        
+        for group, group_modules in self.checkpoint_modules.items():
+            modules[group] = {
+                name: module.state_dict() for name, module in group_modules.items()
+            }
+
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        torch.save(modules, path)
     
 
     def load(self, path: str) -> None:

@@ -2,11 +2,13 @@ from typing import Any, Union, Dict, Sequence
 
 import gymnasium as gym
 import os
+import copy
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from lib.model.MLP import ActorInference
 from lib.agent.mappo import MAPPO
 from lib.buffer.rolloutbuffer import RolloutBuffer
 
@@ -101,14 +103,36 @@ class CooperativeMAPPO(MAPPO):
                     self.buffer[uid].create_tensor("shared_infos", self.shared_actor.num_shared)
 
 
-    def save(self, path: str, path_onnx: str | None = None):
+    def save(self, path: str, path_onnx: str | None = None) -> None:
+        """Save checkpoint and optionally export the shared actor to ONNX."""
         modules = {
-            group: {name: module.state_dict() for name, module in group_modules.items()}
-            for group, group_modules in self.checkpoint_modules.items()
+            group: {
+                name: module.state_dict() for name, module in group_modules.items()
+            } for group, group_modules in self.checkpoint_modules.items()
         }
+
         modules["actor_optimizer_layout"] = "unified_v1"
+
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         torch.save(modules, path)
+
+        # Export deterministic shared actor
+        if path_onnx is not None:
+            os.makedirs(os.path.dirname(path_onnx) or ".", exist_ok=True)
+
+            inference_model = copy.deepcopy(ActorInference(self.shared_actor)).cpu().eval()
+
+            dummy_input = torch.zeros((1, sum(inference_model.obs_dims)), dtype=inference_model.obs_mean.dtype)
+
+            with torch.no_grad():
+                torch.onnx.export(
+                    inference_model,
+                    dummy_input,
+                    path_onnx,
+                    input_names=["observations"],
+                    output_names=["actions"],
+                    opset_version=17,
+            )
 
     def load(self, path, load_optimizers: bool = True):
         modules = torch.load(path, map_location=self.device)

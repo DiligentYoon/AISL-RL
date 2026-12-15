@@ -100,6 +100,24 @@ class SharedActor(Model):
         self.init_weights()
         self.init_biases(val=0)
 
+    def compute_mean(self, observations):
+        # Local encoding
+        z_arm = self.encoder["arm"](observations["arm"])
+        z_leg = self.encoder["leg"](observations["leg"])
+
+        # Shared context
+        x_shared = torch.cat([z_arm, z_leg], dim=-1)
+        h_arm, h_leg = self.shared_backbone(x_shared)
+
+        # Local information + shared context
+        x_arm = torch.cat([z_arm, h_arm], dim=-1)
+        x_leg = torch.cat([z_leg, h_leg], dim=-1)
+
+        return {
+            "arm": self.head["arm"](x_arm),
+            "leg": self.head["leg"](x_leg),
+        }
+
     def forward(self, 
                 observations: torch.Tensor | dict[str, torch.Tensor],
                 shared_infos: torch.Tensor | None,
@@ -205,15 +223,6 @@ class Actor(Model):
         self.actor_standardizer = RunningMeanStd(shape=self.num_observations, device=device)
 
         # Backbone
-        # self.net = nn.Sequential(nn.Linear(self.num_observations, 256),
-        #                          nn.ELU(),
-        #                          nn.Linear(256, 128),
-        #                          nn.ELU(),
-        #                          nn.Linear(128, 64),
-        #                          nn.ELU(),
-        #                          nn.Linear(64, self.num_actions),
-        #                          nn.Tanh())
-        
         self.net = nn.Sequential(nn.Linear(self.num_observations, 512),
                                  nn.ELU(),
                                  nn.Linear(512, 256),
@@ -227,6 +236,9 @@ class Actor(Model):
         # Initialize parameters
         self.init_weights()
         self.init_biases(val=0)
+
+    def compute_mean(self, observations):
+        return self.net(observations)
 
     def forward(self, observations: torch.Tensor, taken_actions: torch.Tensor | None, deterministic: bool = False, update_rms: bool = False):
         """
@@ -360,27 +372,60 @@ class Critic(Model):
 
 # ========================= Sim-to-Real Deployment Model ==========================
 class ActorInference(nn.Module):
-    """Deterministic actor module for ONNX export.
+    """Deterministic inference wrapper for single- and multi-agent actors."""
 
-    Inlines RunningMeanStd standardization to keep the exported graph free of
-    device-string bookkeeping and to avoid the Python-level branching that
-    torch.onnx.export must otherwise resolve.
-    """
-    def __init__(self, actor: nn.Module, squash: bool = True):
+    def __init__(self, actor: nn.Module, squash: bool | None = None):
         super().__init__()
-        self.net = actor.net
-        self.squash = bool(squash)
 
-        # Snapshot standardizer statistics into local buffers so the exported
-        # graph does not depend on the original RunningMeanStd object.
+        self.actor = actor
+        self.squash = bool(actor.squash if squash is None else squash)
+
         standardizer = actor.actor_standardizer
-        self.register_buffer("obs_mean", standardizer.mean.detach().clone())
-        self.register_buffer("obs_var", standardizer.var.detach().clone())
-        self.obs_epsilon = float(standardizer.epsilon)
+
+        # Multi-agent identification
+        self.is_multi_agent = isinstance(standardizer, nn.ModuleDict)
+
+        if self.is_multi_agent:
+            self.possible_agents = tuple(actor.possible_agents)
+            standardizers = [standardizer[uid] for uid in self.possible_agents]
+        else:
+            self.possible_agents = ()
+            standardizers = [standardizer]
+
+        # Snapshot standardizer statistics
+        obs_mean = [rms.mean.detach().clone().flatten() for rms in standardizers]
+        obs_var = [rms.var.detach().clone().flatten() for rms in standardizers]
+
+        obs_epsilon = [torch.full_like(var, float(rms.epsilon)) for var, rms in zip(obs_var, standardizers)]
+
+        self.obs_dims = tuple(mean.numel() for mean in obs_mean)
+
+        self.register_buffer("obs_mean", torch.cat(obs_mean))
+        self.register_buffer("obs_var", torch.cat(obs_var))
+        self.register_buffer("obs_epsilon", torch.cat(obs_epsilon))
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
+
+        # 1. Input standardization
         x = (observations - self.obs_mean) / torch.sqrt(self.obs_var + self.obs_epsilon)
-        a = self.net(x)
+
+        # 2. Deterministic mean action
+        if self.is_multi_agent:
+            obs_split = torch.split(x, self.obs_dims, dim=-1)
+
+            standardized_observations = {
+                uid: obs for uid, obs in zip(self.possible_agents, obs_split)
+            }
+
+            mean_action = self.actor.compute_mean(standardized_observations)
+
+            action = torch.cat([mean_action[uid] for uid in self.possible_agents], dim=-1)
+
+        else:
+            action = self.actor.compute_mean(x)
+
+        # 3. Action squashing
         if self.squash:
-            a = torch.tanh(a)
-        return a
+            action = torch.tanh(action)
+
+        return action
