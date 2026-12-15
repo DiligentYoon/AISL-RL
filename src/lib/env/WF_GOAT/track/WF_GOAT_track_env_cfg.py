@@ -39,7 +39,7 @@ class WFGOATTrackEnvCfg(WFGOATStandEnvCfg):
             mode="reset",
             params={
                 "asset_cfg": SceneEntityCfg("robot", joint_names="thigh_.*"),
-                "bias_range": (-0.02, 0.02),
+                "bias_range": (-0.05, 0.05),
             }
 
         )

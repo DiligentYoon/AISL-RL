@@ -205,6 +205,53 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
         # -------------------------------------------------------------------------
         # Legs: hip + knee (8 DoF)
         # -------------------------------------------------------------------------
+
+        # Mode 10
+        # "legs": ImplicitActuatorCfg(
+        #     joint_names_expr=[
+        #         ".*_hip_yaw_joint",
+        #         ".*_hip_roll_joint",
+        #         ".*_hip_pitch_joint",
+        #         ".*_knee_joint",
+        #     ],
+
+        #     effort_limit_sim={
+        #         ".*_hip_yaw_joint": 88.0,
+        #         ".*_hip_roll_joint": 139.0,
+        #         ".*_hip_pitch_joint": 139.0,
+        #         ".*_knee_joint": 139.0,
+        #     },
+
+        #     velocity_limit_sim={
+        #         ".*_hip_yaw_joint": 32.0,
+        #         ".*_hip_roll_joint": 20.0,
+        #         ".*_hip_pitch_joint": 20.0,
+        #         ".*_knee_joint": 20.0,
+        #     },
+
+        #     stiffness={
+        #         ".*_hip_yaw_joint": STIFFNESS_7520_14,
+        #         ".*_hip_roll_joint": STIFFNESS_7520_22,
+        #         ".*_hip_pitch_joint": STIFFNESS_7520_22,
+        #         ".*_knee_joint": STIFFNESS_7520_22,
+        #     },
+
+        #     damping={
+        #         ".*_hip_yaw_joint": DAMPING_7520_14,
+        #         ".*_hip_roll_joint": DAMPING_7520_22,
+        #         ".*_hip_pitch_joint": DAMPING_7520_22,
+        #         ".*_knee_joint": DAMPING_7520_22,
+        #     },
+
+        #     armature={
+        #         ".*_hip_yaw_joint": ARMATURE_7520_14,
+        #         ".*_hip_roll_joint": ARMATURE_7520_22,
+        #         ".*_hip_pitch_joint": ARMATURE_7520_22,
+        #         ".*_knee_joint": ARMATURE_7520_22,
+        #     },
+        # ),
+
+        # Mode 4
         "legs": ImplicitActuatorCfg(
             joint_names_expr=[
                 ".*_hip_yaw_joint",
@@ -216,35 +263,35 @@ G1_CFG: ArticulationCfg = ArticulationCfg(
             effort_limit_sim={
                 ".*_hip_yaw_joint": 88.0,
                 ".*_hip_roll_joint": 139.0,
-                ".*_hip_pitch_joint": 139.0,
+                ".*_hip_pitch_joint": 88.0,
                 ".*_knee_joint": 139.0,
             },
 
             velocity_limit_sim={
                 ".*_hip_yaw_joint": 32.0,
                 ".*_hip_roll_joint": 20.0,
-                ".*_hip_pitch_joint": 20.0,
+                ".*_hip_pitch_joint": 32.0,
                 ".*_knee_joint": 20.0,
             },
 
             stiffness={
                 ".*_hip_yaw_joint": STIFFNESS_7520_14,
                 ".*_hip_roll_joint": STIFFNESS_7520_22,
-                ".*_hip_pitch_joint": STIFFNESS_7520_22,
+                ".*_hip_pitch_joint": STIFFNESS_7520_14,
                 ".*_knee_joint": STIFFNESS_7520_22,
             },
 
             damping={
                 ".*_hip_yaw_joint": DAMPING_7520_14,
                 ".*_hip_roll_joint": DAMPING_7520_22,
-                ".*_hip_pitch_joint": DAMPING_7520_22,
+                ".*_hip_pitch_joint": DAMPING_7520_14,
                 ".*_knee_joint": DAMPING_7520_22,
             },
 
             armature={
                 ".*_hip_yaw_joint": ARMATURE_7520_14,
                 ".*_hip_roll_joint": ARMATURE_7520_22,
-                ".*_hip_pitch_joint": ARMATURE_7520_22,
+                ".*_hip_pitch_joint": ARMATURE_7520_14,
                 ".*_knee_joint": ARMATURE_7520_22,
             },
         ),
