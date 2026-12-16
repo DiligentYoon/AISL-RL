@@ -1,4 +1,4 @@
-<robot name="g1_23dof_rev_1_0">
+<robot name="g1_23dof_mode_10">
   <material name="dark">
     <color rgba="0.2 0.2 0.2 1"/>
   </material>
@@ -64,7 +64,7 @@
     <parent link="pelvis"/>
     <child link="left_hip_pitch_link"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-2.5307" upper="2.8798" effort="88" velocity="32"/>
+    <limit lower="-2.5307" upper="2.8798" effort="139" velocity="20"/>
   </joint>
   <link name="left_hip_roll_link">
     <inertial>
@@ -244,7 +244,7 @@
     <parent link="pelvis"/>
     <child link="right_hip_pitch_link"/>
     <axis xyz="0 1 0"/>
-    <limit lower="-2.5307" upper="2.8798" effort="88" velocity="32"/>
+    <limit lower="-2.5307" upper="2.8798" effort="139" velocity="20"/>
   </joint>
   <link name="right_hip_roll_link">
     <inertial>
